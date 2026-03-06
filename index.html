@@ -1,0 +1,441 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>SACRED LOG v3.1 - 学习日志系统</title>
+    <!-- 引入 Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- 引入 React 核心库 -->
+    <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    <!-- 引入 Babel 用于解析 JSX -->
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Fira+Code:wght@400;500&display=swap');
+        body {
+            font-family: 'Fira Code', monospace;
+            background-color: black;
+        }
+        /* 自定义滚动条 */
+        ::-webkit-scrollbar { width: 6px; }
+        ::-webkit-scrollbar-track { background: #000; }
+        ::-webkit-scrollbar-thumb { background: #064e3b; borderRadius: 3px; }
+    </style>
+</head>
+<body class="text-green-500">
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState, useEffect, useRef } = React;
+
+        // --- 基础配置 ---
+        const GOAL_DAILY = 180; // 3h
+        const GOAL_WEEKLY = 1260; // 21h
+        const GOAL_TOTAL = 36000; // 600h
+
+        const LEVELS = [
+            { name: "见习抄写员", min: 0, range: "0–50 小时" },
+            { name: "誊录修士", min: 50, range: "50–120 小时" },
+            { name: "传道者", min: 120, range: "120–210 小时" },
+            { name: "先知", min: 210, range: "210–320 小时" },
+            { name: "祭司", min: 320, range: "320–450 小时" },
+            { name: "神谕者", min: 450, range: "450–600 小时" },
+            { name: "大祭司", min: 600, range: "600 小时以上" },
+        ];
+
+        const ORACLES = [
+            "专注是通往真理的唯一路径。",
+            "今日的汗水，将化作明日的圣光。",
+            "在寂静中积蓄力量，在喧嚣中保持清醒。",
+            "每一分钟的坚持，都是对意志的洗礼。",
+            "秩序是混乱的克星，自律是自由的基石。",
+            "不要在黎明前放弃，最黑暗的时刻往往孕育着光明。",
+            "知识是永不熄灭的火炬。",
+            "你的位阶并非终点，而是新的起点。",
+            "在时间的洪流中，唯有刻苦者留下印记。",
+            "神谕已降：今日必有收获。",
+        ];
+
+        const App = () => {
+            const [data, setData] = useState(() => {
+                const saved = localStorage.getItem('sacred_log_standalone');
+                return saved ? JSON.parse(saved) : {};
+            });
+            const [logs, setLogs] = useState(["欢迎来到 SACRED LOG v3.1。输入 'pray' 获取指引。"]);
+            const [inputValue, setInputValue] = useState("");
+            const [isTimerRunning, setIsTimerRunning] = useState(false);
+            const [timerSeconds, setTimerSeconds] = useState(0);
+            const scrollRef = useRef(null);
+
+            useEffect(() => {
+                localStorage.setItem('sacred_log_standalone', JSON.stringify(data));
+            }, [data]);
+
+            useEffect(() => {
+                let interval;
+                if (isTimerRunning) {
+                    interval = setInterval(() => setTimerSeconds(s => s + 1), 1000);
+                }
+                return () => clearInterval(interval);
+            }, [isTimerRunning]);
+
+            useEffect(() => {
+                if (scrollRef.current) {
+                    scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+                }
+            }, [logs]);
+
+            const getTodayStr = () => new Date().toISOString().split('T')[0];
+            const formatTime = (mins) => `${Math.floor(mins / 60)}h ${mins % 60}m`;
+            const formatDuration = (sec) => {
+                const h = Math.floor(sec / 3600);
+                const m = Math.floor((sec % 3600) / 60);
+                const s = sec % 60;
+                return `${h.toString().padStart(2, '0')}:${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
+            };
+            const getProgressBar = (current, goal) => {
+                const percent = Math.min(100, Math.round((current / goal) * 100));
+                const barLen = 20;
+                const filled = Math.round((percent / 100) * barLen);
+                return `[${'#'.repeat(filled)}${'.'.repeat(barLen - filled)}] ${percent}%`;
+            };
+            const getRandomOracle = () => ORACLES[Math.floor(Math.random() * ORACLES.length)];
+
+            const calculateStats = (currentData) => {
+                let totalStudyMinutes = 0;
+                let health = 100;
+                let order = 100;
+                const dates = Object.keys(currentData).sort();
+                dates.forEach(date => {
+                    const r = currentData[date];
+                    totalStudyMinutes += r.study || 0;
+                    if (r.wake) {
+                        const h = parseInt(r.wake.split(':')[0]);
+                        if (h < 7) order += 5;
+                        if (h > 9) order -= 10;
+                    }
+                    if (r.bed) {
+                        const h = parseInt(r.bed.split(':')[0]);
+                        if (h >= 0 && h < 5) order -= 15;
+                    }
+                    if (r.study < 30) health -= 5;
+                    if (r.study > 180) health += 5;
+                });
+                health = Math.min(100, Math.max(0, health));
+                order = Math.min(100, Math.max(0, order));
+                const totalHours = totalStudyMinutes / 60;
+                const level = [...LEVELS].reverse().find(l => totalHours >= l.min) || LEVELS[0];
+                return { totalStudyMinutes, health, order, level };
+            };
+
+            const { totalStudyMinutes, health, order, level } = calculateStats(data);
+
+            const getWeeklyMinutes = () => {
+                const now = new Date();
+                const day = now.getDay();
+                const diff = now.getDate() - day + (day === 0 ? -6 : 1);
+                const monday = new Date(now.setDate(diff));
+                monday.setHours(0, 0, 0, 0);
+                let weekly = 0;
+                Object.keys(data).forEach(dateStr => {
+                    const d = new Date(dateStr);
+                    if (d >= monday) weekly += data[dateStr].study || 0;
+                });
+                return weekly;
+            };
+
+            const addLog = (msg, isUser = false) => {
+                const time = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+                setLogs(prev => [...prev, `${isUser ? '> ' : ''}[${time}] ${msg}`]);
+            };
+
+            const addSysLog = (msg) => addLog(msg, false);
+
+            const checkOracles = (newData, oldData) => {
+                const today = getTodayStr();
+                const newStats = calculateStats(newData);
+                const oldStats = calculateStats(oldData);
+                let trigger = false;
+
+                if (newData[today]?.study >= 180 && (oldData[today]?.study || 0) < 180) trigger = true;
+                if (newStats.level.name !== oldStats.level.name) {
+                    addSysLog(`🪽 晋升至：${newStats.level.name}`);
+                    trigger = true;
+                }
+                if (newStats.order === 100 && oldStats.order < 100) trigger = true;
+                if (newStats.health === 100 && oldStats.health < 100) trigger = true;
+                const dates = Object.keys(newData).sort();
+                if (dates.length >= 7) {
+                    const last7 = dates.slice(-7);
+                    const hasStudy = last7.every(d => newData[d].study > 0);
+                    const hadStudy = dates.slice(-8, -1).every(d => oldData[d]?.study > 0);
+                    if (hasStudy && !hadStudy) trigger = true;
+                }
+                if (trigger) addSysLog(`✨ 神谕：'${getRandomOracle()}'`);
+            };
+
+            const handleCommand = (e) => {
+                e.preventDefault();
+                const cmd = inputValue.trim();
+                if (!cmd) return;
+                addLog(inputValue, true);
+                setInputValue("");
+                const parts = cmd.toLowerCase().split(/\s+/);
+                const action = parts[0];
+                const oldData = JSON.parse(JSON.stringify(data));
+
+                switch (action) {
+                    case '0':
+                        if (isTimerRunning) addSysLog("错误: 计时器已在运行。");
+                        else { setIsTimerRunning(true); addSysLog("计时器已启动... 🕯️"); }
+                        break;
+                    case '1':
+                        if (!isTimerRunning) addSysLog("错误: 计时器未运行。");
+                        else {
+                            const mins = Math.floor(timerSeconds / 60);
+                            setIsTimerRunning(false); setTimerSeconds(0);
+                            if (mins > 0) { updateData(getTodayStr(), { study: mins }, oldData); addSysLog(`计时结束，增加 ${mins} 分钟。 🍻`); }
+                            else addSysLog("时长不足1分钟，未记录。");
+                        }
+                        break;
+                    case 'pray':
+                        addSysLog("可用指令:");
+                        addSysLog("0               - 开启计时器 🕯️");
+                        addSysLog("1               - 停止计时器并记录 🍻");
+                        addSysLog("stat            - 查看当前状态与进度");
+                        addSysLog("history         - 查看每日完整记录");
+                        addSysLog("recent          - 查看最近 15 天记录");
+                        addSysLog("week            - 查看每周汇总记录");
+                        addSysLog("stage           - 查看位阶晋升要求");
+                        addSysLog("study <分钟>    - 补记今日学习时长");
+                        addSysLog("bed <HH:MM>     - 记录今日入睡时间");
+                        addSysLog("wake <HH:MM>    - 记录今日起床时间");
+                        addSysLog("amend <日期> <类型> <值> - 补记任意日期");
+                        addSysLog("erase <日期> [类型]      - 抹除记录");
+                        addSysLog("example         - 查看 amend/erase 示例");
+                        addSysLog("oracle          - 随机获得一句神谕");
+                        addSysLog("silence         - 清空屏幕");
+                        addSysLog("pray            - 显示本帮助");
+                        break;
+                    case 'stat':
+                        addSysLog(`--- 启示 ---`);
+                        const nextLevelIndex = LEVELS.findIndex(l => l.name === level.name) + 1;
+                        const nextLvl = LEVELS[nextLevelIndex];
+                        const hoursToNext = nextLvl ? Math.max(0, Math.round(nextLvl.min - totalStudyMinutes / 60)) : 0;
+                        addSysLog(`总供奉：${formatTime(totalStudyMinutes)}  ${nextLvl ? `下一级还需 ${hoursToNext}h` : '已达顶级'}`);
+                        addSysLog(`总进度：${getProgressBar(totalStudyMinutes, GOAL_TOTAL)}`);
+                        addSysLog("");
+                        const weeklyMins = getWeeklyMinutes();
+                        addSysLog(`本周供奉：${formatTime(weeklyMins)}  (目标 21h)`);
+                        addSysLog(`本周进度：${getProgressBar(weeklyMins, GOAL_WEEKLY)}`);
+                        addSysLog("");
+                        const todayMins = data[getTodayStr()]?.study || 0;
+                        const isOver = todayMins >= 180;
+                        const todayLine = `今日供奉：${formatTime(todayMins)}  (目标 3h)`;
+                        const todayProgress = `今日进度：${getProgressBar(todayMins, GOAL_DAILY)}${isOver ? ' 超额完成！' : ''}`;
+                        if (isOver) {
+                            addSysLog(`<span class="text-yellow-400 font-bold">${todayLine}</span>`);
+                            addSysLog(`<span class="text-yellow-400 font-bold">${todayProgress}</span>`);
+                        } else {
+                            addSysLog(todayLine);
+                            addSysLog(todayProgress);
+                        }
+                        addSysLog("");
+                        addSysLog(`当前位阶：${level.name}`);
+                        addSysLog(`生命值：${health}`);
+                        addSysLog(`秩序值：${order}`);
+                        break;
+
+                    case 'history': handleHistory('day'); break;
+                    case 'recent': handleHistory('recent'); break;
+                    case 'week': handleHistory('week'); break;
+
+                    case 'stage':
+                        addSysLog("--- 位阶晋升 ---");
+                        LEVELS.forEach(l => {
+                            addSysLog(`${l.name} —— ${l.range}`);
+                        });
+                        break;
+
+                    case 'amend':
+                        const amDate = parts[1];
+                        const amType = parts[2];
+                        const amVal = parts[3];
+                        if (!/^\d{4}-\d{2}-\d{2}$/.test(amDate)) {
+                            addSysLog("错误: 日期格式需为 YYYY-MM-DD。");
+                        } else if (amType === 'study' && !isNaN(Number(amVal))) {
+                            updateData(amDate, { study: Number(amVal) }, oldData);
+                            addSysLog(`已补记 ${amDate} 学习时长: ${amVal} 分钟。`);
+                        } else if (amType === 'bed' && /^([01]\d|2[0-3]):([0-5]\d)$/.test(amVal)) {
+                            updateData(amDate, { bed: amVal }, oldData);
+                            addSysLog(`已设置 ${amDate} 入睡时间: ${amVal}。`);
+                        } else if (amType === 'wake' && /^([01]\d|2[0-3]):([0-5]\d)$/.test(amVal)) {
+                            updateData(amDate, { wake: amVal }, oldData);
+                            addSysLog(`已设置 ${amDate} 起床时间: ${amVal}。`);
+                        } else {
+                            addSysLog("错误: amend 格式不正确。用法: amend <日期> <study|bed|wake> <值>");
+                        }
+                        break;
+
+                    case 'erase':
+                        const erDate = parts[1];
+                        const erType = parts[2];
+                        if (!/^\d{4}-\d{2}-\d{2}$/.test(erDate)) {
+                            addSysLog("错误: 日期格式需为 YYYY-MM-DD。");
+                        } else {
+                            eraseData(erDate, erType);
+                        }
+                        break;
+
+                    case 'example':
+                        addSysLog("amend 示例：");
+                        addSysLog("  amend 2026-03-05 study 45      // 为 2026-03-05 增加 45 分钟学习");
+                        addSysLog("  amend 2026-03-04 bed 23:30      // 设置 2026-03-04 入睡时间为 23:30");
+                        addSysLog("  amend 2026-03-04 wake 07:15     // 设置 2026-03-04 起床时间为 07:15");
+                        addSysLog("");
+                        addSysLog("erase 示例：");
+                        addSysLog("  erase 2026-03-05                // 删除 2026-03-05 的全部记录");
+                        addSysLog("  erase 2026-03-05 study           // 清空 2026-03-05 的学习时长");
+                        break;
+                    case 'oracle':
+                        addSysLog(`✨ 神谕：'${getRandomOracle()}'`);
+                        break;
+                    case 'silence':
+                        setLogs([]);
+                        break;
+                    case 'study':
+                        const val = parseInt(parts[1]);
+                        if (!isNaN(val)) updateData(getTodayStr(), { study: val }, oldData);
+                        else addSysLog("用法: study <分钟>");
+                        break;
+                    case 'bed':
+                    case 'wake':
+                        if (parts[1]) updateData(getTodayStr(), { [action]: parts[1] }, oldData);
+                        else addSysLog(`用法: ${action} <HH:MM>`);
+                        break;
+                    default:
+                        addSysLog(`未知指令。输入 'pray' 获取帮助。`);
+                }
+            };
+
+            const updateData = (date, update, oldData) => {
+                setData(prev => {
+                    const current = prev[date] || { study: 0 };
+                    const next = {
+                        ...prev,
+                        [date]: {
+                            ...current,
+                            study: update.study !== undefined ? (current.study || 0) + update.study : current.study,
+                            bed: update.bed || current.bed,
+                            wake: update.wake || current.wake,
+                        }
+                    };
+                    checkOracles(next, oldData);
+                    return next;
+                });
+            };
+
+            const eraseData = (date, type) => {
+                setData(prev => {
+                    if (!prev[date]) {
+                        addSysLog(`错误: 未找到 ${date} 的记录。`);
+                        return prev;
+                    }
+                    const newData = { ...prev };
+                    if (!type) {
+                        delete newData[date];
+                        addSysLog(`已抹除 ${date} 的全部记录。`);
+                    } else if (type === 'study') {
+                        newData[date].study = 0;
+                        addSysLog(`已抹除 ${date} 的学习时长。`);
+                    } else if (type === 'bed') {
+                        delete newData[date].bed;
+                        addSysLog(`已抹除 ${date} 的入睡时间。`);
+                    } else if (type === 'wake') {
+                        delete newData[date].wake;
+                        addSysLog(`已抹除 ${date} 的起床时间。`);
+                    } else {
+                        addSysLog(`错误: 未知抹除类型 '${type}'。`);
+                        return prev;
+                    }
+                    return newData;
+                });
+            };
+
+            const handleHistory = (type) => {
+                const sortedDates = Object.keys(data).sort((a, b) => b.localeCompare(a));
+                if (type === 'day' || type === 'recent') {
+                    const limit = type === 'recent' ? 15 : sortedDates.length;
+                    addSysLog(`--- ${type === 'recent' ? '最近 15 天' : '每日'}记录 ---`);
+                    sortedDates.slice(0, limit).forEach(date => {
+                        const r = data[date];
+                        const tempData = { [date]: r };
+                        const { health: h, order: o, level: l } = calculateStats(tempData);
+                        addSysLog(`${date} | 睡:${r.bed || '--'} 起:${r.wake || '--'} 学:${formatTime(r.study || 0)} | HP:${h} ORD:${o} LVL:${l.name}`);
+                    });
+                } else if (type === 'week') {
+                    addSysLog("--- 每周汇总 ---");
+                    const weeks = {};
+                    sortedDates.forEach(date => {
+                        const d = new Date(date);
+                        const day = d.getDay();
+                        const diff = d.getDate() - day + (day === 0 ? -6 : 1);
+                        const monday = new Date(d.setDate(diff)).toISOString().split('T')[0];
+                        if (!weeks[monday]) weeks[monday] = [];
+                        weeks[monday].push(date);
+                    });
+                    Object.keys(weeks).sort((a, b) => b.localeCompare(a)).forEach(monday => {
+                        const weekDates = weeks[monday];
+                        let totalStudy = 0, sumH = 0, sumO = 0, maxLvl = LEVELS[0];
+                        weekDates.forEach(date => {
+                            const r = data[date];
+                            totalStudy += r.study || 0;
+                            const { health: h, order: o, level: l } = calculateStats({ [date]: r });
+                            sumH += h; sumO += o;
+                            if (l.min > maxLvl.min) maxLvl = l;
+                        });
+                        const avgH = Math.round(sumH / weekDates.length);
+                        const avgO = Math.round(sumO / weekDates.length);
+                        const sunday = new Date(new Date(monday).getTime() + 6 * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
+                        addSysLog(`${monday} - ${sunday} | 总学:${formatTime(totalStudy)} | 均HP:${avgH} 均ORD:${avgO} 最高LVL:${maxLvl.name}`);
+                    });
+                }
+            };
+
+            return (
+                <div className="h-screen flex flex-col p-4 overflow-hidden border-4 border-green-900">
+                    <div className="flex justify-between border-b border-green-900 pb-2 mb-2 text-xs opacity-70">
+                        <div>[HP: {health}] [ORDER: {order}] [LVL: {level.name}]</div>
+                        <div>{isTimerRunning ? `[TIMER: ${formatDuration(timerSeconds)}]` : "[IDLE]"}</div>
+                    </div>
+
+                    <div ref={scrollRef} className="flex-1 overflow-y-auto mb-4 space-y-1">
+                        {logs.map((log, i) => {
+                            let style = "whitespace-pre-wrap";
+                            if (log.includes('✨ 神谕')) style += " text-violet-400 italic border-l-2 border-violet-400 pl-2 my-2";
+                            else if (log.includes('🪽')) style += " text-yellow-400 font-bold border-l-2 border-yellow-400 pl-2 my-2";
+                            return <div key={i} className={style}>{log}</div>;
+                        })}
+                    </div>
+
+                    <form onSubmit={handleCommand} className="flex items-center gap-2 border-t border-green-900 pt-2">
+                        <span className="font-bold text-green-500">$</span>
+                        <input
+                            type="text"
+                            value={inputValue}
+                            onChange={(e) => setInputValue(e.target.value)}
+                            className="flex-1 bg-transparent outline-none text-green-400"
+                            placeholder="输入指令..."
+                            autoFocus
+                        />
+                    </form>
+                </div>
+            );
+        };
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>
